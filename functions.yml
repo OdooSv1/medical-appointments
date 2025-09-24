@@ -1,0 +1,40 @@
+appointment:
+  handler: src/infraestructure/handler.handler
+  environment:
+    APPOINTMENTS_TABLE_NAME: !Ref AppointmentsTable
+    SCHEDULES_TABLE_NAME: !Ref SchedulesTable
+    SNS_TOPIC_ARN: !Ref AppointmentSNSTopic
+  events:
+    - httpApi:
+        path: /appointments
+        method: post
+    - httpApi:
+        path: /appointments
+        method: get
+    - sqs:
+        arn: !GetAtt AppointmentSQSQueue.Arn
+        batchSize: 1
+
+appointment_pe:
+  handler: src/infraestructure/handler.handler
+  environment:
+    MYSQL_HOST: rds-appointments.cd6yeecsoeho.us-east-2.rds.amazonaws.com
+    MYSQL_USER: app_user
+    MYSQL_PASSWORD: T3csup8214
+    MYSQL_DATABASE: appointments_pe_db
+  events:
+    - sqs:
+        arn: !GetAtt AppointmentSQSQueuePE.Arn
+        batchSize: 1
+
+appointment_cl:
+  handler: src/infraestructure/handler.handler
+  environment:
+    MYSQL_HOST: rds-appointments.cd6yeecsoeho.us-east-2.rds.amazonaws.com
+    MYSQL_USER: app_user
+    MYSQL_PASSWORD: T3csup8214
+    MYSQL_DATABASE: appointments_cl_db
+  events:
+    - sqs:
+        arn: !GetAtt AppointmentSQSQueueCL.Arn
+        batchSize: 1

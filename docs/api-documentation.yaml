@@ -1,0 +1,372 @@
+openapi: 3.0.3
+info:
+  title: Medical Appointments API
+  description: |
+    API para agendamiento de citas médicas para asegurados.
+    
+    Esta aplicación permite a los asegurados agendar citas médicas en centros médicos de Perú y Chile.
+    El sistema procesa las citas de manera asíncrona, enviando las solicitudes a colas específicas por país
+    para su procesamiento en las respectivas bases de datos.
+    
+    ## Flujo de Procesamiento
+    
+    1. El cliente envía una solicitud de cita
+    2. Se guarda en DynamoDB con estado "pending"
+    3. Se envía a SNS con filtro por país
+    4. SNS envía a la cola SQS correspondiente (PE o CL)
+    5. Lambda específico del país procesa y guarda en MySQL
+    6. Se envía evento de confirmación a EventBridge
+    7. Se actualiza el estado a "completed" en DynamoDB
+    
+  version: 1.0.0
+  contact:
+    name: Desarrollador
+    email: jeremi.nr1@gmail.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://ia45m6ur4i.execute-api.us-east-2.amazonaws.com
+    description: Servidor de desarrollo
+
+tags:
+  - name: appointments
+    description: Operaciones relacionadas con citas médicas
+
+paths:
+  /appointments:
+    post:
+      tags:
+        - appointments
+      summary: Registrar nueva cita médica
+      description: |
+        Registra una nueva cita médica para un asegurado.
+        
+        El sistema validará que el scheduleId exista y procesará la solicitud
+        de manera asíncrona según el país especificado.
+      operationId: registerAppointment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterAppointmentRequest'
+            examples:
+              peru_example:
+                summary: Ejemplo para Perú
+                value:
+                  insuredId: "01234"
+                  scheduleId: 100
+                  countryISO: "PE"
+              chile_example:
+                summary: Ejemplo para Chile
+                value:
+                  insuredId: "56789"
+                  scheduleId: 200
+                  countryISO: "CL"
+      responses:
+        '200':
+          description: Cita registrada exitosamente
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterAppointmentResponse'
+              examples:
+                success_example:
+                  summary: Registro exitoso
+                  value:
+                    message: "Cita número 12345 registrada exitosamente"
+        '400':
+          description: Error de validación en la petición
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              examples:
+                validation_error:
+                  summary: Error de validación
+                  value:
+                    messages: [
+                      "insuredId debe tener al menos 5 caracteres",
+                      "countryISO debe ser 'PE' o 'CL'"
+                    ]
+        '500':
+          description: Error interno del servidor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                server_error:
+                  summary: Error del servidor
+                  value:
+                    message: "Error interno del servidor"
+    
+    get:
+      tags:
+        - appointments
+      summary: Consultar citas por asegurado
+      description: |
+        Obtiene todas las citas médicas registradas para un asegurado específico.
+        
+        Retorna una lista de todas las citas con sus estados actuales.
+      operationId: getAppointmentsByInsuredId
+      parameters:
+        - name: insuredId
+          in: query
+          required: true
+          description: Código del asegurado de 5 dígitos
+          schema:
+            type: string
+            minLength: 5
+            maxLength: 5
+            pattern: '^\d{5}$'
+            example: "01234"
+      responses:
+        '200':
+          description: Lista de citas encontradas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetAppointmentsResponse'
+              examples:
+                success_example:
+                  summary: Citas encontradas
+                  value:
+                    message: "Se encontraron 2 cita(s) para el asegurado 01234"
+                    data: [
+                      {
+                        appointmentId: 12345,
+                        insuredId: "01234",
+                        scheduleId: 100,
+                        countryISO: "PE",
+                        status: "completed"
+                      },
+                      {
+                        appointmentId: 12346,
+                        insuredId: "01234",
+                        scheduleId: 101,
+                        countryISO: "PE",
+                        status: "pending"
+                      }
+                    ]
+                no_appointments:
+                  summary: Sin citas encontradas
+                  value:
+                    message: "Se encontraron 0 cita(s) para el asegurado 01234"
+                    data: []
+        '400':
+          description: Error de validación en los parámetros
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationErrorResponse'
+              examples:
+                invalid_insured_id:
+                  summary: ID de asegurado inválido
+                  value:
+                    messages: [
+                      "insuredId debe tener al menos 5 caracteres"
+                    ]
+        '500':
+          description: Error interno del servidor
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+components:
+  schemas:
+    RegisterAppointmentRequest:
+      type: object
+      required:
+        - insuredId
+        - scheduleId
+        - countryISO
+      properties:
+        insuredId:
+          type: string
+          minLength: 5
+          maxLength: 5
+          pattern: '^\d{5}$'
+          description: Código del asegurado de 5 dígitos (puede tener ceros por delante)
+          example: "01234"
+        scheduleId:
+          type: integer
+          minimum: 1
+          description: Identificador del espacio para agendar una cita
+          example: 100
+        countryISO:
+          type: string
+          enum: [PE, CL]
+          description: Código ISO del país (PE para Perú, CL para Chile)
+          example: "PE"
+      example:
+        insuredId: "01234"
+        scheduleId: 100
+        countryISO: "PE"
+
+    RegisterAppointmentResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: Mensaje de confirmación con el ID de la cita
+          example: "Cita número 12345 registrada exitosamente"
+
+    GetAppointmentsResponse:
+      type: object
+      required:
+        - message
+        - data
+      properties:
+        message:
+          type: string
+          description: Mensaje descriptivo con el número de citas encontradas
+          example: "Se encontraron 2 cita(s) para el asegurado 01234"
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+          description: Lista de citas del asegurado
+
+    Appointment:
+      type: object
+      required:
+        - appointmentId
+        - insuredId
+        - scheduleId
+        - countryISO
+        - status
+      properties:
+        appointmentId:
+          type: integer
+          description: Identificador único de la cita
+          example: 12345
+        insuredId:
+          type: string
+          description: Código del asegurado
+          example: "01234"
+        scheduleId:
+          type: integer
+          description: ID del horario seleccionado
+          example: 100
+        countryISO:
+          type: string
+          enum: [PE, CL]
+          description: Código del país
+          example: "PE"
+        status:
+          type: string
+          enum: [pending, completed]
+          description: Estado actual de la cita
+          example: "completed"
+
+    ValidationErrorResponse:
+      type: object
+      required:
+        - messages
+      properties:
+        messages:
+          type: array
+          items:
+            type: string
+          description: Lista de mensajes de error de validación
+          example: [
+            "insuredId debe tener al menos 5 caracteres",
+            "countryISO debe ser 'PE' o 'CL'"
+          ]
+
+    ErrorResponse:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          description: Mensaje de error
+          example: "Error interno del servidor"
+
+    Schedule:
+      type: object
+      required:
+        - scheduleId
+        - centerId
+        - specialtyId
+        - medicId
+        - date
+      properties:
+        scheduleId:
+          type: integer
+          description: Identificador único del horario
+          example: 100
+        centerId:
+          type: integer
+          description: ID del centro médico
+          example: 4
+        specialtyId:
+          type: integer
+          description: ID de la especialidad médica
+          example: 3
+        medicId:
+          type: integer
+          description: ID del médico
+          example: 4
+        date:
+          type: string
+          format: date-time
+          description: Fecha y hora de la cita en formato ISO 8601
+          example: "2024-01-30T12:30:00Z"
+
+  examples:
+    RegisterAppointmentPeru:
+      summary: Registro de cita para Perú
+      value:
+        insuredId: "01234"
+        scheduleId: 100
+        countryISO: "PE"
+    
+    RegisterAppointmentChile:
+      summary: Registro de cita para Chile
+      value:
+        insuredId: "56789"
+        scheduleId: 200
+        countryISO: "CL"
+    
+    AppointmentList:
+      summary: Lista de citas de ejemplo
+      value:
+        message: "Se encontraron 2 cita(s) para el asegurado 01234"
+        data: [
+          {
+            appointmentId: 12345,
+            insuredId: "01234",
+            scheduleId: 100,
+            countryISO: "PE",
+            status: "completed"
+          },
+          {
+            appointmentId: 12346,
+            insuredId: "01234",
+            scheduleId: 101,
+            countryISO: "PE",
+            status: "pending"
+          }
+        ]
+
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: API Key para autenticación (si se implementa en el futuro)
+
+security:
+  - ApiKeyAuth: []
+
+externalDocs:
+  description: Documentación adicional del proyecto
+  url: https://github.com/JeremiNzo/medical-appointments

@@ -1,0 +1,28 @@
+service: medical-appointments
+frameworkVersion: "3"
+
+plugins:
+  - serverless-offline
+  - serverless-plugin-typescript
+
+provider:
+  name: aws
+  runtime: nodejs20.x
+  timeout: 12
+  memorySize: 128
+  stage: ${opt:stage, 'dev'}
+  region: ${opt:region, 'us-east-2'}
+  role: arn:aws:iam::629418799441:role/appointments_lambda_role # Crear un rol con permisos necesarios
+
+
+package:
+  individually: true
+  patterns:
+    - '!*/**'
+    - '!*'
+    - 'node_modules/**'
+    - 'src/**'
+    - 'package.json'
+
+functions: ${file(functions.yml)} #referencia al archivo de funciones lambdas
+resources: ${file(resources.yml)} #referencia al archivo de recursos aws

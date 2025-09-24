@@ -1,0 +1,52 @@
+# Test files
+test/
+*.spec.ts
+*.test.ts
+
+# Documentation
+docs/
+README.md
+*.md
+
+# Development files
+.env
+.env.*
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Build artifacts
+.build/
+dist/
+
+# Dependencies that are not needed in Lambda
+node_modules/.cache/
+node_modules/.bin/
+node_modules/**/test/
+node_modules/**/tests/
+node_modules/**/*.test.js
+node_modules/**/*.spec.js
+node_modules/**/README.md
+node_modules/**/CHANGELOG.md
+node_modules/**/LICENSE*
+node_modules/**/docs/
+node_modules/**/examples/
+
+# Source maps and development files
+*.map
+*.tsbuildinfo
+
+# Logs
+*.log
+logs/
+
+# Coverage reports
+coverage/
+
+# Jest
+jest.config.js
+
+# Mock files
+mock_*.json
+
